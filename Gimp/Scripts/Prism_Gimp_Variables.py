@@ -52,7 +52,7 @@ from GimpMapping import INPUT_FORMATS, OUTPUT_FORMATS
 
 class Prism_Gimp_Variables(object):
     def __init__(self, core, plugin):
-        self.version = "v3.0.0"
+        self.version = "v3.1.0"
         self.pluginName = "Gimp"
         self.pluginType = "App"
         self.appShortName = "Gimp"
