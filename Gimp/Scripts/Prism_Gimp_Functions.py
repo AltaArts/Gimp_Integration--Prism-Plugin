@@ -98,6 +98,8 @@ class Prism_Gimp_Functions(object):
         self.lastResolvedImageKey = None
         self.suppressStateSaveUntil = 0.0
 
+        self.mediaChooser = None
+
         try:
             self.loadSettings()
         except Exception:
