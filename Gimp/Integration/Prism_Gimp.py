@@ -172,6 +172,8 @@ class PrismGimpBridgeService:
 
         self.sceneDirtyFallbackByImageId = {}
         self.lastActiveImageLogKey = None
+        self.notifiedSceneImageIds = set()
+        self.sceneWatchSource = None
 
         self.logger.debug("\n\n===== New GIMP Session Started =====", procedure=self.procedure.get_name())
         self.logger.debug("Initialized Prism Bridge service", host=self.host, port=self.port, procedure=self.procedure.get_name())
@@ -217,11 +219,52 @@ class PrismGimpBridgeService:
             except Exception as exc:
                 self.logger.warning("Prism Host startup failed during Bridge startup", error=str(exc))
 
+        self.sceneWatchSource = GLib.timeout_add(1000, self.checkOpenedScenes)
+
+
+    def checkOpenedScenes(self):
+        try:
+            images = Helper.normalizeGimpItems(Gimp.get_images())
+            currentIds = {Helper.getImageId(image) for image in images}
+            currentIds.discard(None)
+            self.notifiedSceneImageIds.intersection_update(currentIds)
+        except Exception as exc:
+            self.logger.warning("Unable to query open Gimp images", error=str(exc))
+            return True
+
+        for image in images:
+            imageId = Helper.getImageId(image)
+            if imageId is None or imageId in self.notifiedSceneImageIds:
+                continue
+            try:
+                path = Helper.getImageFilePath(image)
+                if not path:
+                    continue
+
+                response = Helper.sendJsonRequest(
+                    RUNTIME.bridgePort_out,
+                    {"command": "scene-opened", "data": {"image_id": imageId}},
+                    timeout=1.0,
+                )
+                if not response.get("ok"):
+                    raise RuntimeError(response.get("error") or "Prism Host rejected scene-open notification")
+
+                self.notifiedSceneImageIds.add(imageId)
+                self.logger.debug("Notified Prism of opened scene", image_id=imageId, path=path)
+            except Exception as exc:
+                self.logger.warning("Unable to notify Prism of opened scene", image_id=imageId, error=str(exc))
+
+        return True
+
 
     #   Stops the Bridge Service
     def stop(self):
         self.logger.debug("Stopping Bridge service")
         self.shutdownEvent.set()
+
+        if self.sceneWatchSource is not None:
+            GLib.source_remove(self.sceneWatchSource)
+            self.sceneWatchSource = None
 
         if self.serverSocket:
             try:
@@ -397,7 +440,10 @@ class PrismGimpBridgeService:
                 return self.markSceneDirty(requestData)
             
             case "get-image-specs":
-                return self.getImageSpecs()
+                return self.getImageSpecs(requestData)
+
+            case "set-image-resolution":
+                return self.setImageResolution(requestData)
             
             case "import-image":
                 return self.importImage(requestData)
@@ -794,9 +840,7 @@ class PrismGimpBridgeService:
 
                 #   Get the Image Object by ID
                 if request_imageID is not None:
-                    request_image = self.getImageById(request_imageID)
-                    if request_image is not None:
-                        return request_image
+                    return self.getImageById(request_imageID)
 
         #   Check for a Hinted Image ID Set by Recent Operations (if any)
         hinted_imageID = self.runtime.getImageHint()
@@ -1039,8 +1083,8 @@ class PrismGimpBridgeService:
 
 
     #   Returns Active Image Specs Needed by the Gimp_Export State UI
-    def getImageSpecs(self):
-        image = self.getActiveImage()
+    def getImageSpecs(self, rData=None):
+        image = self.getActiveImage(rData)
         if image is None:
             return {"ok": True, "data": {"imageSpecs": {}}}
 
@@ -1327,6 +1371,65 @@ class PrismGimpBridgeService:
         return False, all_errors
 
 
+    def setImageResolution(self, rData):
+        image = self.getActiveImage(rData)
+        if image is None:
+            return {"ok": False, "error": "The requested GIMP image is no longer available"}
+
+        currentWidth, currentHeight = Helper.getImageSize(image)
+        width = rData.get("width")
+        height = rData.get("height")
+        width = currentWidth if width is None else width
+        height = currentHeight if height is None else height
+        if any(isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in (width, height)):
+            return {"ok": False, "error": "Image dimensions must be positive integers"}
+
+        if (width, height) != (currentWidth, currentHeight):
+            success, error = self.scaleImage(image, width, height)
+            if not success:
+                return {"ok": False, "error": error}
+            actualWidth, actualHeight = Helper.getImageSize(image)
+            if (actualWidth, actualHeight) != (width, height):
+                return {"ok": False, "error": "GIMP did not apply the requested image dimensions"}
+            try:
+                Gimp.displays_flush()
+            except Exception as exc:
+                self.logger.warning("Unable to refresh GIMP displays after scaling", error=str(exc))
+
+        return {
+            "ok": True,
+            "data": {"image_id": Helper.getImageId(image), "width": width, "height": height},
+        }
+
+
+    def scaleImage(self, image, width, height):
+        errors = []
+        for args in [(width, height), (width, height, 0)]:
+            try:
+                if image.scale(*args):
+                    return True, None
+                errors.append("GIMP image scale returned failure")
+            except Exception as exc:
+                errors.append(str(exc))
+
+        for proc_name in ["gimp-image-scale", "gimp-image-scale-full"]:
+            _result, error = self.runPdbProcedure(proc_name, {
+                "image": image,
+                "new-width": width,
+                "new-height": height,
+                "new_width": width,
+                "new_height": height,
+                "width": width,
+                "height": height,
+                "interpolation": getattr(Gimp.InterpolationType, "CUBIC", None),
+            })
+            if error is None:
+                return True, None
+            errors.append(error)
+
+        return False, "; ".join(errors)
+
+
     #   Scales Image Dimensions by Percentage
     def scaleImagePercent(self, image, scale_percent):
         #   If Scale is 100%, No Scaling Needed
@@ -1342,31 +1445,7 @@ class PrismGimpBridgeService:
         new_width = max(1, int(round(width * (scale_percent / 100.0))))
         new_height = max(1, int(round(height * (scale_percent / 100.0))))
 
-        #   Try Multiple Method Signatures for Compatibility with Different Gimp Versions
-        for args in [(new_width, new_height), (new_width, new_height, 0)]:
-            try:
-                image.scale(*args)
-                return True, None
-            except Exception:
-                continue
-
-        #   If Direct Methods Failed, Fall Back to PDB Procedures for Image Scaling
-        proc_names = ["gimp-image-scale", "gimp-image-scale-full"]
-        for proc_name in proc_names:
-            _result, error = self.runPdbProcedure(proc_name, {
-                "image": image,
-                "new-width": new_width,
-                "new-height": new_height,
-                "new_width": new_width,
-                "new_height": new_height,
-                "width": new_width,
-                "height": new_height,
-                "interpolation": getattr(Gimp.InterpolationType, "CUBIC", None),
-            })
-            if error is None:
-                return True, None
-
-        return False, "No compatible image scale API available"
+        return self.scaleImage(image, new_width, new_height)
 
 
     #   Resolves a Gimp Layer Object by its Persistent Tattoo

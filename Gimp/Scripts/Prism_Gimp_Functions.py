@@ -96,6 +96,8 @@ class Prism_Gimp_Functions(object):
         self.saveCommentBridgeImageId = None
         self.pendingThumbnailBridgeImageId = None
         self.stateManagerBridgeImageId = None
+        self.sceneOpenBridgeImageId = None
+        self.sceneOpenImageId = None
         self.lastResolvedImageKey = None
         self.suppressStateSaveUntil = 0.0
 
@@ -113,6 +115,14 @@ class Prism_Gimp_Functions(object):
         self.core.registerCallback("onStateManagerOpen", self.onStateManagerOpen, plugin=self.plugin, priority=20)
         self.core.registerCallback("onStateManagerShow", self.onStateManagerShow, plugin=self.plugin, priority=20)
         self.core.registerCallback("onStateManagerClose", self.onStateManagerClose, plugin=self.plugin, priority=20)
+
+        for check in self.core.sanities.checksToRun["onSceneOpen"]["checks"]:
+            if check["name"] == "checkResolution":
+                self.sceneResolutionCheck = check["function"]
+                check["function"] = self.checkSceneResolution
+                break
+        else:
+            logger.warning("Unable to bind the scene resolution check to a GIMP image")
 
 
     @err_catcher(name=__name__)
@@ -287,6 +297,9 @@ class Prism_Gimp_Functions(object):
     #   If State Manager has an Active Image Id or Fall Back to Current Active Image
     @err_catcher(name=__name__)
     def getStateManagerImagePayload(self) -> dict:
+        if self.sceneOpenBridgeImageId is not None:
+            return {"image_id": self.sceneOpenBridgeImageId}
+
         if self.stateManagerBridgeImageId is not None:
             return {"image_id": self.stateManagerBridgeImageId}
 
@@ -424,30 +437,6 @@ class Prism_Gimp_Functions(object):
         data = response.get("data") or {}
         specs = data.get("imageSpecs") or {}
         return specs if isinstance(specs, dict) else {}
-
-
-    @err_catcher(name=__name__)
-    def getResolution(self) -> list[int]:
-        """Get render resolution.
-        
-        Returns:
-            List of [width, height] in pixels.
-        """
-
-        specs = self.getImageSpecs()
-
-        logger.warning(f"######   specs:  {specs}")                                      #    TESTING
-        self.core.popup(f"specs:  {specs}")                                      #    TESTING
-
-        if specs:
-            width = specs.get("xRez", 0)
-            height = specs.get("yRez", 0)
-        else:
-            width = None
-            height = None
-
-        return [width, height]
-
 
 
 
@@ -725,7 +714,10 @@ class Prism_Gimp_Functions(object):
     @err_catcher(name=__name__)
     def sendCmdToGimp(self, action:str, payload:dict=None, timeout:float=10.0) -> dict | None:
         bridgePort = int(self.gimpSettings.get("bridgePort_in", 50601))
-        packet = {"action": action, "data": payload or {}}
+        requestPayload = dict(payload or {})
+        if self.sceneOpenBridgeImageId is not None:
+            requestPayload.setdefault("image_id", self.sceneOpenBridgeImageId)
+        packet = {"action": action, "data": requestPayload}
 
         try:
             #   Connect to Bridge and Send Request
@@ -893,6 +885,43 @@ class Prism_Gimp_Functions(object):
     ###################################################
 
     @err_catcher(name=__name__)
+    def sceneOpen(self, origin):
+        self.sceneOpenImageId = self.resolveCurrentImageContext().get("imageId")
+
+    def checkSceneResolution(self, settings=None):
+        imageId = self.sceneOpenImageId
+        if imageId is None:
+            logger.warning("Skipping scene resolution check: no GIMP image was identified")
+            return
+
+        sanities = self.core.sanities
+        originalQueue = sanities.queueOrShowNotification
+
+        def queueWithImageContext(*args, **kwargs):
+            callback = kwargs.get("callback")
+            if callback:
+                def boundCallback(*callbackArgs, **callbackKwargs):
+                    previousImageId = self.sceneOpenBridgeImageId
+                    self.sceneOpenBridgeImageId = imageId
+                    try:
+                        return callback(*callbackArgs, **callbackKwargs)
+                    finally:
+                        self.sceneOpenBridgeImageId = previousImageId
+
+                kwargs["callback"] = boundCallback
+
+            return originalQueue(*args, **kwargs)
+
+        previousImageId = self.sceneOpenBridgeImageId
+        self.sceneOpenBridgeImageId = imageId
+        sanities.queueOrShowNotification = queueWithImageContext
+        try:
+            return self.sceneResolutionCheck(settings=settings)
+        finally:
+            sanities.queueOrShowNotification = originalQueue
+            self.sceneOpenBridgeImageId = previousImageId
+
+    @err_catcher(name=__name__)
     def getSceneExtension(self, origin):
         return self.sceneFormats[0]
 
@@ -1043,6 +1072,68 @@ class Prism_Gimp_Functions(object):
             logger.warning(f"Unable to save the .xcf: {e}")
             return False
 
+
+    @err_catcher(name=__name__)
+    def getResolution(self) -> list[int]:
+        """Get render resolution.
+        
+        Returns:
+            List of [width, height] in pixels.
+        """
+
+        try:
+            specs = self.getImageSpecs()
+
+            if specs:
+                width = specs.get("xRez", 0)
+                height = specs.get("yRez", 0)
+                logger.debug(f"Image resolution retrieved: width={width}, height={height}")
+                return [width, height]
+            else:
+                logger.debug("No image specs available, returning default resolution [0, 0]")
+                return [0, 0]
+    
+        except Exception as e:
+            logger.warning(f"Unable to get image resolution: {e}")
+            return [0, 0]
+
+
+    @err_catcher(name=__name__)
+    def setResolution(self, width:int = None, height:int = None) -> None:
+        """Scale the current GIMP image to the requested pixel dimensions."""
+        
+        if width is None or height is None:
+            return
+
+        for value in (width, height):
+            if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+                message = "Image dimensions must be positive integers."
+                logger.warning(message, width=width, height=height)
+                self.core.popup(message, title="Prism - GIMP")
+                return
+
+        payload = {
+            "width": width,
+            "height": height,
+            **self.getStateManagerImagePayload(),
+        }
+        if payload.get("image_id") is None:
+            message = "Unable to scale the GIMP image: no active image is available."
+            logger.warning(message)
+            self.core.popup(message, title="Prism - GIMP")
+            return
+
+        response = self.sendCmdToGimp("set-image-resolution", payload=payload, timeout=120.0)
+        if not response or not response.get("ok"):
+            if response is None:
+                message = "Could not confirm image scaling. Check the image before retrying."
+            else:
+                message = "Unable to scale the GIMP image: %s" % self.responseError(response)
+            logger.warning(message, image_id=payload.get("image_id"))
+            self.core.popup(message, title="Prism - GIMP")
+            return
+
+        logger.debug("Scaled GIMP image", **(response.get("data") or {}))
 
 
     ##########################################

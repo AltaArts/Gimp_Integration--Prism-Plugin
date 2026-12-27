@@ -21,6 +21,7 @@ https://prism-pipeline.com/
 - Image importing and versioning through a custom Prism Media Browser.
 - Automatic layer naming for imported images.
 - Exporting to Prism with versioning using a custom Render state in the State Manager.
+- Setting scene resolution scales the GIMP image and its layers to the requested pixel dimensions.
 - Supported export formats: `.png`, `.exr`, `.jpg`, `.tif`, `.pdf`, `.psd`.
 - Tooltips are provided throughout the UI.
 

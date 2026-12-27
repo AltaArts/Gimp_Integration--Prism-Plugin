@@ -268,19 +268,20 @@ class PrismHostRuntime:
             return {"ok": True}
 
         #   For Other Commands, Emit as Qt Signal to be Handled on the Main Event Loop Thread by the Prism Host
-        if self.hostWindow is None:
-            with self.pendingActionsLock:
+        with self.pendingActionsLock:
+            hostWindow = self.hostWindow
+            if hostWindow is None:
                 self.pendingActions.append((action, payload))
 
-            return {
-                "ok": True,
-                "accepted": True,
-                "action": action,
-                "queued": True,
-            }
+                return {
+                    "ok": True,
+                    "accepted": True,
+                    "action": action,
+                    "queued": True,
+                }
 
         #   Emit as Qt signal So it Runs on the Main Event Loop Thread.
-        self.hostWindow.commandDispatcher.commandRequested.emit(action, payload)
+        hostWindow.commandDispatcher.commandRequested.emit(action, payload)
 
         return {
             "ok": True,
@@ -370,9 +371,10 @@ class PrismHostRuntime:
         self.writeHostPidFile()
         try:
             self.startCommandServer()
-            self.hostWindow = PrismToolsWindow(self, parent_pid=self.args.parent_pid)
+            hostWindow = PrismToolsWindow(self, parent_pid=self.args.parent_pid)
 
             with self.pendingActionsLock:
+                self.hostWindow = hostWindow
                 queued_actions = list(self.pendingActions)
                 self.pendingActions.clear()
 
@@ -420,6 +422,8 @@ class PrismToolsWindow:
 
         if self.gimpFuncts is None:
             raise RuntimeError("Unable to load the Prism Gimp plugin.")
+
+        self.startupSceneOpenImageId = self.gimpFuncts.sceneOpenImageId
 
         #   Route Incoming Socket Commands to executeAction on the Qt UI thread.
         self.commandDispatcher.commandRequested.connect(
@@ -502,6 +506,31 @@ class PrismToolsWindow:
     def open_PrismSettings(self, payload=None):
         self.gimpFuncts.open_PrismSettings()
 
+    def sceneOpened(self, payload):
+        imageId = payload.get("image_id")
+        if not isinstance(imageId, int) or isinstance(imageId, bool) or imageId <= 0:
+            raise ValueError("Scene-open notification requires a valid image ID")
+
+        if imageId == self.startupSceneOpenImageId:
+            self.startupSceneOpenImageId = None
+            logger.debug("Skipping scene already checked during startup", image_id=imageId)
+            return
+
+        previousImageId = self.gimpFuncts.sceneOpenBridgeImageId
+        self.gimpFuncts.sceneOpenBridgeImageId = imageId
+        try:
+            context = self.gimpFuncts.resolveCurrentImageContext()
+            if context.get("imageId") != imageId or not context.get("path"):
+                logger.warning("Opened scene is no longer available for checks", image_id=imageId)
+                return
+
+            logger.debug("Running scene-open checks", image_id=imageId, path=context["path"])
+            self.core.sceneOpen()
+            if self.core.sceneOpenChecksEnabled and getattr(self.core, "sm", None):
+                self.gimpFuncts.stateManagerBridgeImageId = imageId
+        finally:
+            self.gimpFuncts.sceneOpenBridgeImageId = previousImageId
+
 
     #   Executes a Supported Host Action by Name
     def executeAction(self, actionName:str, payload=None):
@@ -511,6 +540,7 @@ class PrismToolsWindow:
             "open_ProjectBrowser": self.open_ProjectBrowser,
             "open_StateManager": self.open_StateManager,
             "open_PrismSettings": self.open_PrismSettings,
+            "scene-opened": self.sceneOpened,
         }
 
         try:
