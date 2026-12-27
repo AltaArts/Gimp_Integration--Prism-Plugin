@@ -59,6 +59,7 @@ class Prism_Gimp_Variables(object):
         self.appType = "2d"
         self.hasQtParent = False
         self.hasFrameRange = False
+        self.canBuildScene = True
         self.sceneFormats = [".xcf", "psd"]
         self.appSpecificFormats = self.sceneFormats
         self.importFormats = INPUT_FORMATS

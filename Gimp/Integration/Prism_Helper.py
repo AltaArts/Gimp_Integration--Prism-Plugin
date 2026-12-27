@@ -52,18 +52,24 @@
 import os
 import sys
 import json
-import datetime
 import ctypes
 import socket
-import tempfile
 import threading
 
 
 PRISM_ROOT = r"@PRISMROOTREPLACE@"
 GIMP_PLUGIN_ROOT = r"@GIMPPLUINREPLACE@"
 SETTINGS_FILENAME = "Prism_Gimp_Settings.json"
-LOG_FILENAME = "Prism_Gimp_Log.log"
 HOST_SCRIPT_NAME = "Prism_Host.py"
+
+_pluginRoot = GIMP_PLUGIN_ROOT
+if not _pluginRoot or _pluginRoot.startswith("@"):
+    _pluginRoot = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+_scriptsDir = os.path.join(_pluginRoot, "Scripts")
+if _scriptsDir not in sys.path:
+    sys.path.insert(0, _scriptsDir)
+
+from Prism_Gimp_Logger import getLogger
 
 
 ###################################
@@ -212,66 +218,6 @@ def updateSettingState(**updates) -> None:
             sData[key] = value
 
     writeSettingsData(sData)
-
-
-###################################
-##            LOGGING            ##
-
-def getLogPath() -> str:
-    '''Returns the file path to the log file.'''
-
-    return os.path.join(tempfile.gettempdir(), LOG_FILENAME)
-
-
-def getBackupLogPath() -> str:
-    '''Returns the file path to the backup log file.'''
-
-    log_name, log_ext = os.path.splitext(LOG_FILENAME)
-    backup_name = f"{log_name}_old{log_ext}"
-
-    return os.path.join(tempfile.gettempdir(), backup_name)
-
-
-def rotateLog(settings:dict, logLock:threading.Lock) -> None:
-    '''Rotates the log file if it exceeds the maximum size specified in the settings.'''
-
-    log_path = getLogPath()
-
-    with logLock:
-        try:
-            curr_size = os.path.getsize(log_path)
-        except OSError:
-            curr_size = 0
-
-        if curr_size < settings["log_maxBytes"]:
-            return
-
-        backup_path = getBackupLogPath()
-
-        try:
-            if os.path.exists(backup_path):
-                os.remove(backup_path)
-        except OSError:
-            pass
-
-        try:
-            if os.path.exists(log_path):
-                os.replace(log_path, backup_path)
-        except OSError:
-            pass
-
-
-def formatLogLine(message:str, source_label:str, **fields) -> str:
-    '''Formats a log line with the given message, source label, and additional fields.'''
-    
-    timestamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    details = " ".join(f"{key}={value!r}" for key, value in fields.items())
-    line = f"[{timestamp}] [{source_label}] {message}"
-
-    if details:
-        line = f"{line} | {details}"
-
-    return f"{line}\n"
 
 
 ###################################
@@ -431,7 +377,7 @@ def getHostScriptPath() -> str:
     return os.path.join(os.path.dirname(__file__), HOST_SCRIPT_NAME)
 
 
-def removeHostPidState(process_id=None, addToLog=None) -> None:
+def removeHostPidState(process_id=None, logger=None) -> None:
     '''Removes the host process ID state from the settings data if it matches the given process ID.'''
 
     if process_id is not None and readHostPid() != process_id:
@@ -439,14 +385,14 @@ def removeHostPidState(process_id=None, addToLog=None) -> None:
 
     try:
         updateSettingState(HOST_PID=None)
-        if addToLog:
-            addToLog("Removed host pid state")
+        if logger:
+            logger.debug("Removed host pid state")
 
     except FileNotFoundError:
         return
     except Exception as exc:
-        if addToLog:
-            addToLog("Failed to remove host pid state", error=str(exc))
+        if logger:
+            logger.warning("Failed to remove host pid state", error=str(exc))
 
 
 def getHostPythonCommands() -> list:

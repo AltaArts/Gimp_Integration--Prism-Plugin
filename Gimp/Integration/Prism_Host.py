@@ -72,29 +72,8 @@ import Prism_Helper as Helper
 
 PRISM_ROOT = r"@PRISMROOTREPLACE@"
 GIMP_PLUGIN_ROOT = r"@GIMPPLUINREPLACE@"
-
-
-#   Redirects Writes to the Log File
-class RotatingLogStream:
-    def __init__(self, runtime:"PrismHostRuntime"):
-        self.runtime = runtime
-
-    #   Write Text Data into Rotating Host Log
-    def write(self, data):
-        if not data:
-            return 0
-
-        text = str(data)
-        if not text:
-            return 0
-
-        self.runtime.appendLogText(text)
-        return len(text)
-
-    #   Flush Stream Interface for Compatibility
-    def flush(self):
-        return None
-
+LOGGER_NAME = "HOST"
+logger = Helper.getLogger(LOGGER_NAME)
 
 
 #####################################################
@@ -108,8 +87,6 @@ class PrismHostRuntime:
         self.bridgePort_in = self.settings["bridgePort_in"]
 
         self.log_maxBytes = self.settings["log_maxBytes"]
-        self.logLock = threading.Lock()
-        self.logComponent = "HOST"
 
         self.args = self.parseArgs()
 
@@ -146,27 +123,8 @@ class PrismHostRuntime:
             return configured_root
 
         else:
-            self.appendLogText("ERROR: Unable to Get Prism Root Path")
+            logger.warning("Unable to Get Prism Root Path")
             return None
-
-
-    #   Return Host Log File Path
-    def getLogPath(self):
-        return os.environ.get("PRISM_GIMP_LOG_PATH", Helper.getLogPath())
-
-
-    #   Return Host Backup Log File Path
-    def getBackupLogPath(self):
-        return os.environ.get("PRISM_GIMP_LOG_BACKUP_PATH", Helper.getBackupLogPath())
-
-
-    #   Return Max Log Size with Environment Override
-    def getLogMaxBytes(self):
-        try:
-            return int(os.environ.get("PRISM_GIMP_log_maxBytes", self.log_maxBytes))
-        
-        except Exception:
-            return self.log_maxBytes
 
 
     #   Return Outbound Bridge Port with Override
@@ -191,58 +149,16 @@ class PrismHostRuntime:
     #        LOGGING          #
     ###########################
 
-    #   Rotates the Log File if at Max Size by Renaming the Current File to a Backup and Starting a New Log
-    def rotateLogIfNeeded(self, incoming_bytes=0):
-        log_path = self.getLogPath()
-
-        with self.logLock:
-            try:
-                currSize = os.path.getsize(log_path)
-            except OSError:
-                currSize = 0
-
-            if currSize + incoming_bytes < self.getLogMaxBytes():
-                return
-
-            backup_path = self.getBackupLogPath()
-            try:
-                if os.path.exists(backup_path):
-                    os.remove(backup_path)
-            except OSError:
-                pass
-
-            try:
-                if os.path.exists(log_path):
-                    os.replace(log_path, backup_path)
-            except OSError:
-                pass
-
-
-    #   Appends Text to the Log File, Rotating if Needed
-    def appendLogText(self, text):
-        encoded_text = text.encode("utf-8", errors="replace")
-        self.rotateLogIfNeeded(len(encoded_text))
-
-        with self.logLock:
-            with open(self.getLogPath(), "a", encoding="utf-8") as handle:
-                handle.write(text)
-
-
-    #   Append Formatted Message to Host Log
-    def addToLog(self, message, **fields):
-        self.appendLogText(Helper.formatLogLine(message, self.logComponent, **fields))
-
-
     #   Configures Logging by Redirecting stdout and stderr to the Log File
     def configureLogging(self):
-        sys.stdout = RotatingLogStream(self)
-        sys.stderr = RotatingLogStream(self)
+        sys.stdout = logger.getStream()
+        sys.stderr = logger.getStream()
 
-        self.addToLog(
+        logger.debug(
             "Configured rotating log streams",
-            log_path=self.getLogPath(),
-            backup_path=self.getBackupLogPath(),
-            max_bytes=self.getLogMaxBytes(),
+            log_path=logger.getLogPath(),
+            backup_path=logger.getBackupLogPath(),
+            max_bytes=logger.getLogMaxBytes(),
         )
 
 
@@ -267,7 +183,7 @@ class PrismHostRuntime:
         self.serverThread = threading.Thread(target=self.runCommandServer, name="PrismHostCommandServer", daemon=True)
         self.serverThread.start()
 
-        self.addToLog("Started host command server", host=host, port=port, thread_name=self.serverThread.name)
+        logger.debug("Started host command server", host=host, port=port, thread_name=self.serverThread.name)
 
 
     #   Stops the Socket Server
@@ -281,7 +197,7 @@ class PrismHostRuntime:
                 pass
             self.serverSocket = None
 
-        self.addToLog("Stopped host command server")
+        logger.debug("Stopped host command server")
 
 
     #   Server Loop which Receives Command Requests from Gimp
@@ -307,7 +223,7 @@ class PrismHostRuntime:
                     response = self.handleIncomingRequest(request)
 
                 except Exception as exc:
-                    self.addToLog("Host command request failed before dispatch", error=str(exc))
+                    logger.warning("Host command request failed before dispatch", error=str(exc))
                     response = {
                         "ok": False,
                         "error": str(exc),
@@ -318,10 +234,10 @@ class PrismHostRuntime:
                     #   Send JSON Response Back to Gimp Bridge
                     client.sendall(json.dumps(response).encode("utf-8"))
                     if not response.get("ok"):
-                        self.addToLog("Sent failed host command response", ok=False, action=request.get("action") if isinstance(request, dict) else None)
+                        logger.warning("Sent failed host command response", ok=False, action=request.get("action") if isinstance(request, dict) else None)
 
                 except Exception:
-                    self.addToLog("Failed to send host command response")
+                    logger.warning("Failed to send host command response")
 
 
     #   Handles Parsed Command Request from Gimp
@@ -347,7 +263,7 @@ class PrismHostRuntime:
 
         #   Request to Shutdown the Host Process, which will be Sent by the Bridge when Gimp is Closing
         if action == "shutdown-host":
-            self.addToLog("Received host shutdown request")
+            logger.debug("Received host shutdown request")
             self.QT_QApplication.quit()
             return {"ok": True}
 
@@ -380,7 +296,7 @@ class PrismHostRuntime:
     #   Write Host PID to the Settings State so that it can be Monitored by the Bridge
     def writeHostPidFile(self):
         Helper.updateSettingState(HOST_PID=os.getpid())
-        self.addToLog("Wrote host pid state", process_id=os.getpid())
+        logger.debug("Wrote host pid state", process_id=os.getpid())
 
 
     #   Set up the Environ for the Host Process
@@ -413,7 +329,7 @@ class PrismHostRuntime:
                     os.add_dll_directory(dll_dir)
 
         os.environ.setdefault("QT_API", "pyside6")
-        self.addToLog("Configured Prism host environment", prismRoot=self.prismRoot)
+        logger.debug("Configured Prism host environment", prismRoot=self.prismRoot)
 
 
     #   Imports Required PrismCore and Qt Modules
@@ -437,13 +353,13 @@ class PrismHostRuntime:
         self.QT_QWidget = QWidget
         self.QT_HostCommandDispatcher = HostCommandDispatcher
         
-        self.addToLog("Imported Prism host runtime modules")
+        logger.debug("Imported Prism host runtime modules")
 
 
     #   Run the Main Host Process, Setting up Logging, Environment, and UI, then Entering the Qt Event Loop
     def run(self):
         self.configureLogging()
-        atexit.register(Helper.removeHostPidState, os.getpid(), self.addToLog)
+        atexit.register(Helper.removeHostPidState, os.getpid(), logger)
         self.setupEnvironment()
         self.importRuntimeModules()
 
@@ -470,12 +386,12 @@ class PrismHostRuntime:
 
             result = app.exec_()
 
-            self.addToLog("Prism Host shutting down", exit_code=result)
+            logger.debug("Prism Host shutting down", exit_code=result)
             return result
         
         finally:
             self.stopCommandServer()
-            Helper.removeHostPidState(os.getpid(), addToLog=self.addToLog)
+            Helper.removeHostPidState(os.getpid(), logger=logger)
 
 
 
@@ -496,9 +412,9 @@ class PrismToolsWindow:
         self.window = runtime.QT_QMainWindow()
         self.commandDispatcher = runtime.QT_HostCommandDispatcher()
 
-        self.runtime.addToLog("Creating PrismToolsWindow", parent_pid=parent_pid)
+        logger.debug("Creating PrismToolsWindow", parent_pid=parent_pid)
         self.core = self.runtime.prismCoreModule.create(app="Gimp", prismArgs=["noProjectBrowser", "splash"])
-        self.runtime.addToLog("Created PrismCore instance", plugin_app="Gimp")
+        logger.debug("Created PrismCore instance", plugin_app="Gimp")
 
         self.gimpFuncts = self.core.getPlugin("Gimp")
 
@@ -513,11 +429,6 @@ class PrismToolsWindow:
 
         self.setupUi()
         self.startMonitor()
-
-
-    #   Adds a Line to the Log File with the Host Runtime
-    def addToLog(self, message, **fields):
-        self.runtime.addToLog(message, **fields)
 
 
     #   Sets up the Qt UI of the Host Window (hidden normally)
@@ -556,20 +467,20 @@ class PrismToolsWindow:
     #   Starts the Gimp Monitor Timer to Check if Gimp is Still Running
     def startMonitor(self):
         if not self.parent_pid:
-            self.addToLog("Skipping Qt parent monitor because no parent pid was provided")
+            logger.debug("Skipping Qt parent monitor because no parent pid was provided")
             return
 
         self.monitorTimer = self.runtime.QT_QTimer(self.window)
         self.monitorTimer.timeout.connect(self.checkParentProcess)
         self.monitorTimer.start(1000)
-        self.addToLog("Started Gimp parent monitor timer", parent_pid=self.parent_pid, interval_ms=1000)
+        logger.debug("Started Gimp parent monitor timer", parent_pid=self.parent_pid, interval_ms=1000)
 
 
     #   Checks if the Parent Gimp Process is Still Running, and Quits the Host if it is Not
     def checkParentProcess(self):
         parent_alive = Helper.isProcessRunning(self.parent_pid)
         if not parent_alive:
-            self.addToLog("Gimp process missing during monitor check", parent_pid=self.parent_pid)
+            logger.debug("Gimp process missing during monitor check", parent_pid=self.parent_pid)
             self.runtime.QT_QApplication.quit()
 
 
@@ -611,7 +522,7 @@ class PrismToolsWindow:
             actionCallable(payload)
 
         except Exception as exc:
-            self.addToLog("Host action execution failed", action=actionName, error=str(exc))
+            logger.warning("Host action execution failed", action=actionName, error=str(exc))
 
 
 

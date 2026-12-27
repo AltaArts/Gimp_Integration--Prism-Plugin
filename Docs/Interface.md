@@ -39,6 +39,10 @@ The GIMP plugin has configurable settings in the Prism Settings window under **S
 > [!NOTE]
 > There is usually no need to change either port unless another process on the machine is already using them and causing conflicts.  Both ports must be available and permitted by any firewall or antivirus software.
 
+- **Open Log:** Opens the shared GIMP integration log in the system's default viewer. The log (`Prism_Gimp_Log.log`) and its rotated backup (`Prism_Gimp_Log_old.log`) are stored in the plugin's `Log` directory, which is created automatically. The plugin directory must be writable by both GIMP and Prism.
+
+After updating the plugin, reinstall the GIMP integration from Prism and restart GIMP to update the installed bridge scripts.
+
 <br/>
 
 ## **Dev Notes**
@@ -57,6 +61,14 @@ Started as a **persistent** procedure (`extension-prism-gimp-bridge`).  It remai
 Launched as a separate subprocess using Prism's Python + Qt stack (`QApplication`, `PrismCore`).  This isolates Qt/Prism UI and core logic from GIMP's process.
 
 All communication is local-only over `127.0.0.1`.
+
+#### Logging
+
+Gimp's scripting environment prevents direct access to the standard output and error streams. As a result, the integration redirects stdout and stderr to the shared log to capture all runtime messages from both GIMP and Prism components.
+
+The log file will automatically rotate when it reaches the configured maximum size. The old log file will be renamed with a _old suffix. The logger also creates a persistent `Prism_Gimp_Log.log.lock` file in `Log` to coordinate concurrent writes and rotation between processes.
+
+Use `logger.debug(message, **fields)` for routine events and `logger.warning(message, **fields)` for failures or unexpected conditions. Both write to the log; warnings are prefixed with `ERROR:`. Each logger uses its component's `LOGGER_NAME`.
 
 #### Startup Process Cycle
 

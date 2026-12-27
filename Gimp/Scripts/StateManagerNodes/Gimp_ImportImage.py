@@ -45,7 +45,6 @@
 import os
 import sys
 import re
-import logging
 from typing import TYPE_CHECKING
 
 
@@ -61,7 +60,10 @@ if SCRIPT_ROOT not in sys.path:
     sys.path.insert(0, SCRIPT_ROOT)
 
 
-logger = logging.getLogger(__name__)
+from Prism_Gimp_Logger import getLogger
+
+LOGGER_NAME = "IMPORTIMAGE"
+logger = getLogger(LOGGER_NAME)
 
 if TYPE_CHECKING:
     from PrismCore import PrismCore
@@ -178,7 +180,7 @@ class Gimp_ImportImageClass(object):
                 return False
             
             if not requestResult:
-                logger.warning("ERROR: Unable to Import Image from MediaBrowser.")
+                logger.warning("Unable to Import Image from MediaBrowser.")
                 self.core.popup("Unable to Import Image from MediaBrowser.")
                 return False
 
@@ -197,7 +199,7 @@ class Gimp_ImportImageClass(object):
 
         ##  If error
         else:
-            logger.warning("ERROR: Unable to Import Image.")
+            logger.warning("Unable to Import Image.")
             self.core.popup("Unable to Import Image.")
             return False
 
@@ -255,7 +257,7 @@ class Gimp_ImportImageClass(object):
             return self.mediaBrowser.getCurrentVersion()
         
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to get Current Version from Prism Functions:\n\n{e}")
+            logger.warning(f"Unable to get Current Version from Prism Functions:\n\n{e}")
     
 
     #   Returns a list of AOV dicts for a given context
@@ -265,7 +267,7 @@ class Gimp_ImportImageClass(object):
         try:
             return self.core.mediaProducts.getAOVsFromVersion(version)
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to get AOVs from Prism Functions:\n\n{e}")
+            logger.warning(f"Unable to get AOVs from Prism Functions:\n\n{e}")
 
 
     #   Returns a list of all the image files for a given context
@@ -275,7 +277,7 @@ class Gimp_ImportImageClass(object):
         try:
             return self.core.mediaProducts.getFilesFromContext(aovItem)
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to get Files from Prism Context Functions:\n\n{e}")
+            logger.warning(f"Unable to get Files from Prism Context Functions:\n\n{e}")
 
 
 
@@ -337,7 +339,7 @@ class Gimp_ImportImageClass(object):
             return False
         
         if not requestResult:
-            logger.warning("ERROR: Unable to Import Image from MediaBrowser.")
+            logger.warning("Unable to Import Image from MediaBrowser.")
             self.core.popup("Unable to Import Image from MediaBrowser.")
             return False
     
@@ -420,7 +422,7 @@ class Gimp_ImportImageClass(object):
             self.stateManager.saveStatesToScene()
 
         except Exception as e:
-            logger.warning(f"ERROR:  AutoUpdate Change failed:\n\n{e}")
+            logger.warning(f"AutoUpdate Change failed:\n\n{e}")
 
 
     @err_catcher(name=__name__)
@@ -470,7 +472,7 @@ class Gimp_ImportImageClass(object):
                     self.mediaBrowser.tw_identifier.setCurrentItem(items[0])
                     
             except Exception as e:  
-                logger.debug(f"ERROR:  Unable to navigate to State's entity in the MediaBrowser:\n\n{e}")
+                logger.warning(f"Unable to navigate to State's entity in the MediaBrowser:\n\n{e}")
 
         self.selResult = None
 
@@ -904,7 +906,7 @@ class Gimp_ImportImageClass(object):
             return curVerData, latestVersionData
         
         except:
-            logger.debug("ERROR:  Unable to get Latest Version.")
+            logger.warning("Unable to get Latest Version.")
             return None
 
 
@@ -944,7 +946,7 @@ class Gimp_ImportImageClass(object):
             return layer_name or True
 
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to Import Image:\n\n{e}")
+            logger.warning(f"Unable to Import Image:\n\n{e}")
             self.core.popup("Unable to Import Image.")
             return False
 
@@ -1023,7 +1025,7 @@ class Gimp_ImportImageClass(object):
                     return False
         
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to update imported image:\n\n{e}")
+            logger.warning(f"Unable to update imported image:\n\n{e}")
             self.core.popup("Unable to update imported image.")
             return False
 
@@ -1045,7 +1047,7 @@ class Gimp_ImportImageClass(object):
                 )
 
             except Exception as e:
-                logger.warning(f"ERROR:  Unable to delete Layer:\n\n{e}")
+                logger.warning(f"Unable to delete Layer:\n\n{e}")
                 self.core.popup("Unable to delete Layer.")
                 return False
 

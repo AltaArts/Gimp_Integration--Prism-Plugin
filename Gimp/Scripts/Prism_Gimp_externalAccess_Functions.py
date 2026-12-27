@@ -46,7 +46,6 @@
 
 
 import os
-import logging
 from typing import TYPE_CHECKING
 
 from qtpy.QtCore import *
@@ -54,14 +53,15 @@ from qtpy.QtGui import *
 from qtpy.QtWidgets import *
 
 from PrismUtils.Decorators import err_catcher_plugin as err_catcher
+from Prism_Gimp_Logger import getLogger
 
 
 if TYPE_CHECKING:
     from PrismCore import PrismCore
     from PrismSettings import UserSettings
 
-logger = logging.getLogger(__name__)
-
+LOGGER_NAME = "PLUGIN"
+logger = getLogger(LOGGER_NAME)
 
 class Prism_Gimp_externalAccess_Functions(object):
     def __init__(self, core:"PrismCore", plugin):
@@ -112,6 +112,11 @@ class Prism_Gimp_externalAccess_Functions(object):
         lo_gimpOptions.addWidget(l_port_in, 1, 0, alignment=Qt.AlignLeft)
         lo_gimpOptions.addWidget(origin.sp_port_in, 1, 1, alignment=Qt.AlignLeft)
 
+        origin.b_openLog = QPushButton("Open Log")
+        origin.b_openLog.setObjectName("b_openLog")
+        origin.b_openLog.clicked.connect(self.openLog)
+        lo_gimpOptions.addWidget(origin.b_openLog, 2, 0, alignment=Qt.AlignLeft)
+
         #   Add Options to DCC Tab
         tab.layout().addWidget(origin.gb_gimpOptions)
 
@@ -124,6 +129,15 @@ class Prism_Gimp_externalAccess_Functions(object):
              "to Gimp.")
         l_port_in.setToolTip(tip)
         origin.sp_port_in.setToolTip(tip)
+
+
+    def openLog(self):
+        try:
+            logger.ensureLogFile()
+            if not QDesktopServices.openUrl(QUrl.fromLocalFile(logger.getLogPath())):
+                raise RuntimeError("The system could not open the log file.")
+        except (OSError, ValueError, KeyError, RuntimeError) as exc:
+            self.core.popup(f"Unable to open the Gimp log:\n{exc}", title="Gimp Log")
 
 
     @err_catcher(name=__name__)

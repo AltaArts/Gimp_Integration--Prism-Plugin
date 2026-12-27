@@ -48,7 +48,6 @@
 import os
 import sys
 import platform
-import logging
 import time
 import json
 import base64
@@ -67,6 +66,7 @@ if eval(os.getenv("PRISM_DEBUG", "False")):
         pass
 
 from PrismUtils.Decorators import err_catcher as err_catcher
+from Prism_Gimp_Logger import getLogger
 
 
 PLUGINROOT = os.path.dirname(os.path.dirname(__file__))
@@ -83,7 +83,8 @@ if TYPE_CHECKING:
     from StateManager import StateManager
 
 
-logger = logging.getLogger(__name__)
+LOGGER_NAME = "PLUGIN"
+logger = getLogger(LOGGER_NAME)
 
 
 class Prism_Gimp_Functions(object):
@@ -263,11 +264,9 @@ class Prism_Gimp_Functions(object):
             self.lastResolvedImageKey = key
             logger.debug(
                 "Active image context changed",
-                extra={
-                    "image_id": image_id,
-                    "path": path,
-                    "name": name,
-                },
+                image_id=image_id,
+                path=path,
+                name=name,
             )
 
         return context
@@ -384,10 +383,8 @@ class Prism_Gimp_Functions(object):
 
         logger.debug(
             "Mark scene dirty request",
-            extra={
-                "image_id": payload.get("image_id"),
-                "force": bool(force),
-            },
+            image_id=payload.get("image_id"),
+            force=bool(force),
         )
 
         response = self.sendCmdToGimp(
@@ -397,7 +394,7 @@ class Prism_Gimp_Functions(object):
         )
 
         if not response or not response.get("ok"):
-            logger.warning(f"ERROR: Failed to mark scene dirty via bridge: {self.responseError(response)}")
+            logger.warning(f"Failed to mark scene dirty via bridge: {self.responseError(response)}")
             return False
 
         return True
@@ -427,6 +424,30 @@ class Prism_Gimp_Functions(object):
         data = response.get("data") or {}
         specs = data.get("imageSpecs") or {}
         return specs if isinstance(specs, dict) else {}
+
+
+    @err_catcher(name=__name__)
+    def getResolution(self) -> list[int]:
+        """Get render resolution.
+        
+        Returns:
+            List of [width, height] in pixels.
+        """
+
+        specs = self.getImageSpecs()
+
+        logger.warning(f"######   specs:  {specs}")                                      #    TESTING
+        self.core.popup(f"specs:  {specs}")                                      #    TESTING
+
+        if specs:
+            width = specs.get("xRez", 0)
+            height = specs.get("yRez", 0)
+        else:
+            width = None
+            height = None
+
+        return [width, height]
+
 
 
 
@@ -509,7 +530,7 @@ class Prism_Gimp_Functions(object):
                 try:
                     del origin.stateTypes[state]
                 except Exception:
-                    logger.debug(f"Unable to remove default state: {state}")
+                    logger.warning(f"Unable to remove default state: {state}")
 
 
     #   Creates the Gimp Import state from the StateManager Import button
@@ -576,7 +597,7 @@ class Prism_Gimp_Functions(object):
 
         logger.debug(
             "SM show bound image context",
-            extra={"image_id": self.stateManagerBridgeImageId},
+            image_id=self.stateManagerBridgeImageId,
         )
 
 
@@ -678,11 +699,9 @@ class Prism_Gimp_Functions(object):
 
             logger.debug(
                 "SM open bound image context",
-                extra={
-                    "request_image_id": self.pendingBridgeImageId,
-                    "bound_image_id": self.stateManagerBridgeImageId,
-                    "scene_path": scenePath,
-                },
+                request_image_id=self.pendingBridgeImageId,
+                bound_image_id=self.stateManagerBridgeImageId,
+                scene_path=scenePath,
             )
 
             #   Force StateManager Refresh so Prism Reloads Image States
@@ -742,7 +761,7 @@ class Prism_Gimp_Functions(object):
             return json.loads(rawResponse.decode("utf-8"))
 
         except Exception as exc:
-            logger.warning(f"ERROR: Bridge request failed for action '{action}': {exc}")
+            logger.warning(f"Bridge request failed for action '{action}': {exc}")
             return None
 
 
@@ -777,7 +796,7 @@ class Prism_Gimp_Functions(object):
             )
 
             if not response or not response.get("ok"):
-                logger.warning(f"ERROR: Unable to capture thumbnail via bridge: {self.responseError(response)}")
+                logger.warning(f"Unable to capture thumbnail via bridge: {self.responseError(response)}")
 
                 #   If No Thumbnail from Bridge, Attempt to Load Current Scene File as Fallback Thumbnail
                 current_path = self.getCurrentFileName(origin=None, path=True)
@@ -797,7 +816,7 @@ class Prism_Gimp_Functions(object):
 
             #   Validate Thumbnail Data from Bridge
             if width <= 0 or height <= 0 or bpp not in (3, 4) or not pixels_b64:
-                logger.warning("ERROR: Thumbnail generation failed: Invalid bridge thumbnail payload")
+                logger.warning("Thumbnail generation failed: Invalid bridge thumbnail payload")
                 return None
 
             try:
@@ -805,13 +824,13 @@ class Prism_Gimp_Functions(object):
                 pixel_bytes = base64.b64decode(pixels_b64)
 
             except Exception as exc:
-                logger.warning(f"ERROR: Thumbnail generation failed: Base64 decode failed: {exc}")
+                logger.warning(f"Thumbnail generation failed: Base64 decode failed: {exc}")
                 return None
 
             #   Check that Decoded Pixel Data Size Matches Expected Size from Thumbnail Specs
             expected_size = width * height * bpp
             if expected_size <= 0 or len(pixel_bytes) < expected_size:
-                logger.warning("ERROR: Thumbnail generation failed: Pixel buffer smaller than expected")
+                logger.warning("Thumbnail generation failed: Pixel buffer smaller than expected")
                 return None
 
             #   Create QImage from Raw Pixel Data and Convert to QPixmap
@@ -827,13 +846,13 @@ class Prism_Gimp_Functions(object):
                 pixmap = QPixmap.fromImage(image)
 
             if pixmap.isNull():
-                logger.warning("ERROR: Thumbnail generation failed: QPixmap is null")
+                logger.warning("Thumbnail generation failed: QPixmap is null")
                 return None
 
             return pixmap
 
         except Exception as exc:
-            logger.warning(f"ERROR: Unable to capture thumbnail: {exc}")
+            logger.warning(f"Unable to capture thumbnail: {exc}")
             return None
         
         finally:
@@ -888,7 +907,7 @@ class Prism_Gimp_Functions(object):
         )
 
         if not response or not response.get("ok"):
-            logger.warning("ERROR: Unable to query Gimp version from bridge")
+            logger.warning("Unable to query Gimp version from bridge")
             return ""
 
         data = response.get("data") or {}
@@ -923,7 +942,7 @@ class Prism_Gimp_Functions(object):
                 time.sleep(delay)
 
         if not response or not response.get("ok"):
-            logger.warning("ERROR: Unable to query current Gimp filename from bridge")
+            logger.warning("Unable to query current Gimp filename from bridge")
             return ""
 
         if path:
@@ -947,7 +966,7 @@ class Prism_Gimp_Functions(object):
         filepath = os.path.normpath(filepath)
 
         if not os.path.isfile(filepath):
-            logger.warning(f"ERROR: Scenefile does not exist: {filepath}")
+            logger.warning(f"Scenefile does not exist: {filepath}")
             return False
 
         try:
@@ -961,14 +980,14 @@ class Prism_Gimp_Functions(object):
             )
 
             if not response or not response.get("ok"):
-                logger.warning(f"ERROR: Unable to open Scenefile via bridge: {filepath} ({self.responseError(response)})")
+                logger.warning(f"Unable to open Scenefile via bridge: {filepath} ({self.responseError(response)})")
                 return False
 
             logger.debug(f"Opened Scene: {filepath}")
             return True
         
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to open Scenefile: {filepath}\n{e}")
+            logger.warning(f"Unable to open Scenefile: {filepath}\n{e}")
             return False
             
 
@@ -987,7 +1006,7 @@ class Prism_Gimp_Functions(object):
 
                 parent_dir = os.path.dirname(filepath)
                 if parent_dir and not os.path.isdir(parent_dir):
-                    logger.warning(f"ERROR: Save folder does not exist: {parent_dir}")
+                    logger.warning(f"Save folder does not exist: {parent_dir}")
                     return False
 
             payload = {
@@ -1015,13 +1034,13 @@ class Prism_Gimp_Functions(object):
                     self.popupNoActiveImage()
                     return False
 
-                logger.warning(f"ERROR: Unable to save the .xcf via bridge: {errorMsg}")
+                logger.warning(f"Unable to save the .xcf via bridge: {errorMsg}")
                 return False
 
             return True
         
         except Exception as e:
-            logger.warning(f"ERROR: Unable to save the .xcf: {e}")
+            logger.warning(f"Unable to save the .xcf: {e}")
             return False
 
 
@@ -1048,7 +1067,7 @@ class Prism_Gimp_Functions(object):
             )
 
             if not response or not response.get("ok"):
-                logger.warning(f"ERROR: Unable to import image via bridge: {self.responseError(response)}")
+                logger.warning(f"Unable to import image via bridge: {self.responseError(response)}")
                 return False
 
             #   Get Layer Name and Layer Tattoo
@@ -1063,7 +1082,7 @@ class Prism_Gimp_Functions(object):
             } if (layer_name or layer_tattoo) else True
         
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to Import Image:\n\n{e}")
+            logger.warning(f"Unable to Import Image:\n\n{e}")
             return False
 
 
@@ -1083,13 +1102,13 @@ class Prism_Gimp_Functions(object):
             )
 
             if not response or not response.get("ok"):
-                logger.warning(f"ERROR: Unable to get layer name via bridge: {self.responseError(response)}")
+                logger.warning(f"Unable to get layer name via bridge: {self.responseError(response)}")
                 return None
 
             return (response.get("data") or {}).get("layerName")
 
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to get layer name:\n\n{e}")
+            logger.warning(f"Unable to get layer name:\n\n{e}")
             return None
 
 
@@ -1110,7 +1129,7 @@ class Prism_Gimp_Functions(object):
             )
 
             if not response or not response.get("ok"):
-                logger.warning(f"ERROR: Unable to rename layer via bridge: {self.responseError(response)}")
+                logger.warning(f"Unable to rename layer via bridge: {self.responseError(response)}")
                 return None
 
             confirmed_name = (response.get("data") or {}).get("layerName")
@@ -1118,7 +1137,7 @@ class Prism_Gimp_Functions(object):
             return confirmed_name
 
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to rename layer:\n\n{e}")
+            logger.warning(f"Unable to rename layer:\n\n{e}")
             return None
 
 
@@ -1141,7 +1160,7 @@ class Prism_Gimp_Functions(object):
             )
 
             if not response or not response.get("ok"):
-                logger.warning(f"ERROR: Unable to delete image layer via bridge: {self.responseError(response)}")
+                logger.warning(f"Unable to delete image layer via bridge: {self.responseError(response)}")
                 return False
 
             removed = bool((response.get("data") or {}).get("deleted"))
@@ -1153,7 +1172,7 @@ class Prism_Gimp_Functions(object):
             return True
 
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to delete image layer:\n\n{e}")
+            logger.warning(f"Unable to delete image layer:\n\n{e}")
             return False
 
 
@@ -1161,7 +1180,7 @@ class Prism_Gimp_Functions(object):
     @err_catcher(name=__name__)
     def replaceLayerImage(self, state, newFilePath=None, versionData=None, layerTattoo=None, desiredLayerName=None):
         if not newFilePath:
-            logger.warning("ERROR: No file path provided for layer image replacement")
+            logger.warning("No file path provided for layer image replacement")
             return False
 
         try:
@@ -1181,7 +1200,7 @@ class Prism_Gimp_Functions(object):
             )
 
             if not response or not response.get("ok"):
-                logger.warning(f"ERROR: Unable to replace layer image via bridge: {self.responseError(response)}")
+                logger.warning(f"Unable to replace layer image via bridge: {self.responseError(response)}")
                 return False
 
             response_data = response.get("data") or {}
@@ -1193,12 +1212,12 @@ class Prism_Gimp_Functions(object):
                     "layerTattoo": response_data.get("layerTattoo"),
                 }
             else:
-                logger.debug("Layer image replacement did not complete successfully")
+                logger.warning("Layer image replacement did not complete successfully")
 
             return False
 
         except Exception as e:
-            logger.warning(f"ERROR:  Unable to replace layer image:\n\n{e}")
+            logger.warning(f"Unable to replace layer image:\n\n{e}")
             return False
         
 
@@ -1238,10 +1257,8 @@ class Prism_Gimp_Functions(object):
 
         logger.debug(
             "SM render export request",
-            extra={
-                "image_id": payload.get("image_id"),
-                "path": outputName,
-            },
+            image_id=payload.get("image_id"),
+            path=outputName,
         )
 
         #   Send Request to Gimp Bridge
@@ -1287,10 +1304,8 @@ class Prism_Gimp_Functions(object):
 
         logger.debug(
             "SM saveStates request",
-            extra={
-                "image_id": context.get("imageId"),
-                "state_bytes": len(stateData.encode("utf-8", errors="replace")),
-            },
+            image_id=context.get("imageId"),
+            state_bytes=len(stateData.encode("utf-8", errors="replace")),
         )
 
         #   Send Request to Gimp Bridge
@@ -1310,7 +1325,7 @@ class Prism_Gimp_Functions(object):
                 logger.debug("Skipping State save because no active image exists")
                 return
 
-            logger.warning(f"ERROR: Failed to save states via bridge: {errorMsg}")
+            logger.warning(f"Failed to save states via bridge: {errorMsg}")
 
 
     #   Read State Manager Data from Scene Metadata
@@ -1328,9 +1343,7 @@ class Prism_Gimp_Functions(object):
             context = self.resolveCurrentImageContext()
             logger.debug(
                 "SM readStates request",
-                extra={
-                    "image_id": context.get("imageId"),
-                },
+                image_id=context.get("imageId"),
             )
 
             #   Send Request to Gimp Bridge
@@ -1348,10 +1361,8 @@ class Prism_Gimp_Functions(object):
             stateData = data.get("stateData") or ""
             logger.debug(
                 "SM readStates response",
-                extra={
-                    "image_id": data.get("imageId"),
-                    "command_image_id": data.get("commandImageId"),
-                },
+                image_id=data.get("imageId"),
+                command_image_id=data.get("commandImageId"),
             )
 
             if not stateData:

@@ -104,12 +104,9 @@ from GimpMapping import (
 class PrismGimpBridgeServiceRuntime:
     def __init__(self):
         self.loadSettings()
-        self.logLock = threading.Lock()
-        self.logComponent = "BRIDGE"
         self.imageHintLock = threading.Lock()
         self.imageHintId = None
         self.imageHintTime = 0.0
-        Helper.rotateLog(self.settings, self.logLock)
 
 
     def loadSettings(self) -> None:
@@ -125,31 +122,6 @@ class PrismGimpBridgeServiceRuntime:
         
         except Exception:
             return self.bridgePort_in
-
-
-    #   Adds a Line to the Shared Log  (pass component="GIMP" for Gimp-internal messages)
-    def addToLog(self, message:str, component:str=None, **fields) -> None:
-        with self.logLock:
-            with open(Helper.getLogPath(), "a", encoding="utf-8") as handle:
-                handle.write(Helper.formatLogLine(message, component or self.logComponent, **fields))
-
-
-    #   Writes a Header for a New Gimp Session
-    def writeSessionHeader(self, procedureName:str) -> None:
-        try:
-            with self.logLock:
-                with open(Helper.getLogPath(), "a", encoding="utf-8") as handle:
-                    handle.write("\n\n")
-                    handle.write(
-                        Helper.formatLogLine(
-                            "===== New GIMP Session Started =====",
-                            self.logComponent,
-                            procedure=procedureName,
-                        )
-                    )
-
-        except Exception:
-            pass
 
 
     #   Stores Image ID Hint for the Active Image
@@ -176,6 +148,9 @@ class PrismGimpBridgeServiceRuntime:
 #   Persistent Bridge Service Running Inside Gimp    #
 ######################################################
 class PrismGimpBridgeService:
+    LOGGER_NAME = "BRIDGE"
+    logger = Helper.getLogger(LOGGER_NAME)
+
     def __init__(self, procedure, ensurePrismHostRunning=None):
         self.runtime = BRIDGE_RUNTIME
 
@@ -198,20 +173,8 @@ class PrismGimpBridgeService:
         self.sceneDirtyFallbackByImageId = {}
         self.lastActiveImageLogKey = None
 
-        self.runtime.writeSessionHeader(self.procedure.get_name())
-        self.addToLog("Initialized Prism Bridge service", host=self.host, port=self.port, procedure=self.procedure.get_name())
-
-
-    ##############################
-    ##        LOGGING           ##
-    ##############################
-
-    #   Adds a Line to the Log Using Shared Bridge Runtime
-    def addToLog(self, message, component=None, **fields):
-        try:
-            self.runtime.addToLog(message, component=component, **fields)
-        except Exception:
-            pass
+        self.logger.debug("\n\n===== New GIMP Session Started =====", procedure=self.procedure.get_name())
+        self.logger.debug("Initialized Prism Bridge service", host=self.host, port=self.port, procedure=self.procedure.get_name())
 
 
     #   Emits a Warning to both Gimp's Message Console and Prism log
@@ -223,7 +186,7 @@ class PrismGimpBridgeService:
         except Exception:
             pass
 
-        self.addToLog(warning_text, component="GIMP", level="warning", **fields)
+        RUNTIME.logger.warning(warning_text, **fields)
 
 
     ###################################################
@@ -233,7 +196,7 @@ class PrismGimpBridgeService:
     #   Starts the Bridge Socket Server
     def start(self):
         if self.started:
-            self.addToLog("Bridge start requested but service is already running")
+            self.logger.debug("Bridge start requested but service is already running")
             return
 
         self.serverSocket = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -246,18 +209,18 @@ class PrismGimpBridgeService:
         self.serverThread.start()
         self.started = True
 
-        self.addToLog("Bridge socket server listening", host=self.host, port=self.port, thread_name=self.serverThread.name)
+        self.logger.debug("Bridge socket server listening", host=self.host, port=self.port, thread_name=self.serverThread.name)
 
         if self.ensurePrismHostRunning:
             try:
                 self.ensurePrismHostRunning()
             except Exception as exc:
-                self.addToLog("Prism Host startup failed during Bridge startup", error=str(exc))
+                self.logger.warning("Prism Host startup failed during Bridge startup", error=str(exc))
 
 
     #   Stops the Bridge Service
     def stop(self):
-        self.addToLog("Stopping Bridge service")
+        self.logger.debug("Stopping Bridge service")
         self.shutdownEvent.set()
 
         if self.serverSocket:
@@ -270,7 +233,7 @@ class PrismGimpBridgeService:
         if self.mainLoop.is_running():
             self.mainLoop.quit()
 
-        self.addToLog("Bridge service stopped")
+        self.logger.debug("Bridge service stopped")
         return False
 
 
@@ -285,7 +248,7 @@ class PrismGimpBridgeService:
         #   Run the Server Loop to Process Requests Received from the Host
         self.mainLoop.run()
 
-        self.addToLog("Bridge main loop exited")
+        self.logger.debug("Bridge main loop exited")
 
 
     #   Server Loop Accepting Incoming Host Requests
@@ -299,7 +262,7 @@ class PrismGimpBridgeService:
                 continue
 
             except OSError:
-                self.addToLog("Bridge server socket closed or errored during accept")
+                self.logger.warning("Bridge server socket closed or errored during accept")
                 break
 
             with client:
@@ -315,7 +278,7 @@ class PrismGimpBridgeService:
                     response = self.dispatchRequest(request)
 
                 except Exception as exc:
-                    self.addToLog("Bridge request handling failed before dispatch", error=str(exc))
+                    self.logger.warning("Bridge request handling failed before dispatch", error=str(exc))
                     response = {
                         "ok": False,
                         "error": str(exc),
@@ -330,15 +293,15 @@ class PrismGimpBridgeService:
                         if isinstance(request, dict):
                             request_action = request.get("action") or request.get("command")
 
-                        self.addToLog(
+                        self.logger.warning(
                             "Bridge response reported failure",
                             action=request_action,
                             error=response.get("error"),
                         )
                 except Exception:
-                    self.addToLog("Failed to send Bridge response")
+                    self.logger.warning("Failed to send Bridge response")
 
-        self.addToLog("Bridge Server thread exiting")
+        self.logger.debug("Bridge Server thread exiting")
 
 
     ###################################################
@@ -373,7 +336,7 @@ class PrismGimpBridgeService:
 
         response = responseHolder.get("response") or {}
         if not response.get("ok"):
-            self.addToLog(
+            self.logger.warning(
                 "Bridge request failed",
                 **Helper.summarizeRequest(request),
                 error=response.get("error"),
@@ -411,7 +374,7 @@ class PrismGimpBridgeService:
                 }
 
             case "shutdown-bridge":
-                self.addToLog("Received bridge shutdown request")
+                self.logger.debug("Received bridge shutdown request")
                 GLib.idle_add(self.stop)
                 return {"ok": True}
 
@@ -461,7 +424,7 @@ class PrismGimpBridgeService:
                 return self.getStates(requestData)
 
             case _:
-                self.addToLog("Received unknown Bridge action", action=action)
+                self.logger.warning("Received unknown Bridge action", action=action)
                 return {
                     "ok": False,
                     "error": "Unknown bridge action: %s" % action,
@@ -536,7 +499,7 @@ class PrismGimpBridgeService:
                     unsupported_keys.append(str(key))
 
             if unsupported_keys:
-                self.addToLog(
+                self.logger.debug(
                     "PDB config ignored unsupported keys",
                     procedure=procedureName,
                     keys=unsupported_keys,
@@ -676,7 +639,7 @@ class PrismGimpBridgeService:
         context_key = f"{image_id}|{filePath or ''}|{fileName or ''}"
         if context_key != self.lastActiveImageLogKey:
             self.lastActiveImageLogKey = context_key
-            self.addToLog(
+            self.logger.debug(
                 "Detected active image context",
                 image_id=image_id,
                 path=filePath,
@@ -723,12 +686,12 @@ class PrismGimpBridgeService:
             #   Reset Scene Dirty
             self.sceneDirtyFallbackByImageId.clear()
 
-            self.addToLog("Opened scene in Gimp", path=filePath, procedure=procedure_name)
+            self.logger.debug("Opened scene in Gimp", path=filePath, procedure=procedure_name)
 
             return {"ok": True, "data": {"opened": True, "path": filePath, "procedure": procedure_name}}
 
         except Exception as exc:
-            self.addToLog("Failed to open scene in Gimp", path=filePath, error=str(exc), procedure=procedure_name)
+            self.logger.warning("Failed to open scene in Gimp", path=filePath, error=str(exc), procedure=procedure_name)
             return {"ok": False, "error": str(exc), "data": {"path": filePath, "procedure": procedure_name}}
 
 
@@ -774,6 +737,7 @@ class PrismGimpBridgeService:
         procedure = self.getPdbProcedure(procedure_name)
 
         if not procedure:
+            self.logger.warning("Required procedure not found", procedure=procedure_name)
             return {"ok": False, "error": f"Required procedure not found: {procedure_name}"}
 
         try:
@@ -789,7 +753,7 @@ class PrismGimpBridgeService:
             if imageID in self.sceneDirtyFallbackByImageId:
                 del self.sceneDirtyFallbackByImageId[imageID]
 
-            self.addToLog(
+            self.logger.debug(
                 "Saved scene in Gimp",
                 path=filePath,
                 procedure=procedure_name,
@@ -800,7 +764,7 @@ class PrismGimpBridgeService:
             return {"ok": True, "data": {"saved": True, "path": filePath, "procedure": procedure_name}}
 
         except Exception as exc:
-            self.addToLog(
+            self.logger.warning(
                 "Failed to save scene in Gimp",
                 path=filePath,
                 error=str(exc),
@@ -911,7 +875,7 @@ class PrismGimpBridgeService:
             already_dirty = (dirty_state is True) or (dirty_state is None and cached_dirty_mark)
             if already_dirty:
                 reason = "image-api" if dirty_state is True else "fallback-cache"
-                self.addToLog(
+                self.logger.debug(
                     "Skipping dirty mark; image already dirty",
                     image_id=image_id,
                     command_image_id=command_image_id,
@@ -925,7 +889,7 @@ class PrismGimpBridgeService:
             if image_id is not None:
                 self.sceneDirtyFallbackByImageId[image_id] = True
             result["data"] = {"dirtyMarked": True, "alreadyDirty": False}
-            self.addToLog("Marked scene dirty", image_id=image_id, command_image_id=command_image_id)
+            self.logger.debug("Marked scene dirty", image_id=image_id, command_image_id=command_image_id)
 
         return result
 
@@ -1047,7 +1011,7 @@ class PrismGimpBridgeService:
                     except Exception:
                         pass
 
-            self.addToLog("Marked Gimp scenefile dirty")
+            self.logger.debug("Marked Gimp scenefile dirty")
             return {"ok": True}
 
         except Exception as exc:
@@ -1466,7 +1430,7 @@ class PrismGimpBridgeService:
             if raw_result is not None:
                 parsed = Helper.parseThumbnailResult(raw_result, width, height)
                 if parsed:
-                    self.addToLog(
+                    self.logger.debug(
                         "Captured thumbnail",
                         method=method_name,
                         width=parsed["width"],
@@ -1503,7 +1467,7 @@ class PrismGimpBridgeService:
                 #   Parse and Return if Valid
                 parsed = Helper.parseThumbnailResult(raw_result, width, height)
                 if parsed:
-                    self.addToLog(
+                    self.logger.debug(
                         "Captured thumbnail",
                         method=method_name,
                         width=parsed["width"],
@@ -1532,7 +1496,7 @@ class PrismGimpBridgeService:
 
         fallback_reason = "; ".join(fallback_reasons)
 
-        self.addToLog(
+        self.logger.warning(
             "Using black thumbnail fallback",
             reason=fallback_reason,
             width=width,
@@ -1664,7 +1628,7 @@ class PrismGimpBridgeService:
             except Exception:
                 layer_name = None
 
-            self.addToLog(
+            self.logger.debug(
                 "Imported image as new layer",
                 path=filePath,
                 procedure=procedure_name,
@@ -1692,7 +1656,7 @@ class PrismGimpBridgeService:
             }
 
         except Exception as exc:
-            self.addToLog(
+            self.logger.warning(
                 "Failed to import image as layer",
                 path=filePath,
                 error=str(exc),
@@ -1762,7 +1726,7 @@ class PrismGimpBridgeService:
         except Exception:
             confirmed_name = new_name
 
-        self.addToLog(
+        self.logger.debug(
             "Renamed imported image layer",
             image_id=Helper.getImageId(image),
             command_image_id=command_image_id,
@@ -1805,7 +1769,7 @@ class PrismGimpBridgeService:
                         "tattoo": Helper.getLayerTattoo(layer_item),
                     })
 
-                self.addToLog(
+                self.logger.debug(
                     "Tracked layer tattoo was not found in active image",
                     requested_layer_tattoo=layer_tattoo,
                     requested_layer_name=(rData.get("layerName") if isinstance(rData, dict) else None),
@@ -1882,7 +1846,7 @@ class PrismGimpBridgeService:
 
         #   If Target Layer Still Not Found, Log and Return Success (Nothing to Delete)
         if target_layer is None:
-            self.addToLog(
+            self.logger.debug(
                 "Import layer not found for deletion",
                 image_id=Helper.getImageId(image),
                 command_image_id=command_image_id,
@@ -1912,7 +1876,7 @@ class PrismGimpBridgeService:
             if error:
                 return {"ok": False, "error": f"Failed to remove layer: {error}"}
 
-        self.addToLog(
+        self.logger.debug(
             "Deleted imported image layer",
             image_id=Helper.getImageId(image),
             command_image_id=command_image_id,
@@ -1946,7 +1910,7 @@ class PrismGimpBridgeService:
         #   Attempt to Resolve the Tracked Layer from the Request Data
         target_layer = self.resolveTrackedLayer(image, rData)
         if target_layer is None:
-            self.addToLog(
+            self.logger.warning(
                 "replaceLayerImage could not resolve tracked layer",
                 path=filePath,
                 requested_layer_tattoo=(rData.get("layerTattoo") if isinstance(rData, dict) else None),
@@ -2018,7 +1982,7 @@ class PrismGimpBridgeService:
             target_width = self.getLayerProp(target_layer, ["get_width"], ["width"], default=None)
             target_height = self.getLayerProp(target_layer, ["get_height"], ["height"], default=None)
 
-            self.addToLog(
+            self.logger.debug(
                 "replaceLayerImage resolved target layer",
                 target_layer_tattoo=Helper.getLayerTattoo(target_layer),
                 target_layer_name=target_name,
@@ -2183,7 +2147,7 @@ class PrismGimpBridgeService:
                     ["transform", "transform_matrix", "matrix"],
                 )
                 if not transform_applied:
-                    self.addToLog(
+                    self.logger.warning(
                         "Replacement layer transform could not be applied on this Gimp build",
                         layer_name=target_name,
                     )
@@ -2235,7 +2199,7 @@ class PrismGimpBridgeService:
                         },
                     )
                     if move_error:
-                        self.addToLog("Could not reorder replacement layer", error=str(move_error))
+                        self.logger.warning("Could not reorder replacement layer", error=str(move_error))
 
             try:
                 _result, remove_error = Helper.callWithSignatures(image.remove_layer, [(target_layer,)])
@@ -2270,7 +2234,7 @@ class PrismGimpBridgeService:
                     self.setLayerProp(new_layer, ["set_name"], target_name, ["name"])
                     new_layer_name = self.getLayerProp(new_layer, ["get_name"], ["name"], default=target_name)
 
-                self.addToLog(
+                self.logger.warning(
                     "Replacement layer name differs after collision-avoid rename",
                     desired_layer_name=target_name,
                     actual_layer_name=new_layer_name,
@@ -2284,7 +2248,7 @@ class PrismGimpBridgeService:
             except Exception:
                 pass
 
-            self.addToLog(
+            self.logger.debug(
                 "Updated layer image to new version",
                 path=filePath,
                 image_id=Helper.getImageId(image),
@@ -2324,7 +2288,7 @@ class PrismGimpBridgeService:
                 except Exception:
                     pass
 
-            self.addToLog(
+            self.logger.warning(
                 "Failed to replace layer image",
                 path=filePath,
                 error=str(exc),
@@ -2377,7 +2341,7 @@ class PrismGimpBridgeService:
 
             if not supports_tiff_layer_keys:
                 requires_flat_tiff = True
-                self.addToLog(
+                self.logger.debug(
                     "TIFF save-layers unsupported; using compatibility preprocessing",
                     unsupported_keys=unsupported_tiff_layer_keys,
                     requested_save_layers=False,
@@ -2405,7 +2369,7 @@ class PrismGimpBridgeService:
                 export_image = temp_image
                 used_temp_image = True
             else:
-                self.addToLog("Could not duplicate image for export preprocessing", error=str(duplicate_error))
+                self.logger.warning("Could not duplicate image for export preprocessing", error=str(duplicate_error))
 
         if (scale_percent != 100 or supports_color_mode or requires_flat_tiff) and not used_temp_image:
             message = "Failed to prepare temporary image for export preprocessing"
@@ -2422,7 +2386,7 @@ class PrismGimpBridgeService:
         if scale_percent != 100 and used_temp_image:
             ok, scale_error = self.scaleImagePercent(export_image, scale_percent)
             if not ok:
-                self.addToLog("Scale preprocessing failed", scale=scale_percent, error=str(scale_error))
+                self.logger.warning("Scale preprocessing failed", scale=scale_percent, error=str(scale_error))
                 return {
                     "ok": False,
                     "error": f"Export scale failed: {scale_error}",
@@ -2476,7 +2440,7 @@ class PrismGimpBridgeService:
 
         try:
             if save_error is None:
-                self.addToLog(
+                self.logger.debug(
                     "Exported image from Gimp",
                     path=filePath,
                     procedure=procedure_name,
@@ -2524,7 +2488,7 @@ class PrismGimpBridgeService:
             try:
                 merged_layer = image.merge_visible_layers()
                 if merged_layer is not None:
-                    self.addToLog("TIFF compatibility merged visible layers")
+                    self.logger.debug("TIFF compatibility merged visible layers")
                     return True, None
             except Exception:
                 pass
@@ -2535,7 +2499,7 @@ class PrismGimpBridgeService:
                 {"image": image, "merge-type": 1}  # CLIP_TO_IMAGE = 1
             )
             if error is None:
-                self.addToLog("TIFF compatibility merged visible layers via PDB")
+                self.logger.debug("TIFF compatibility merged visible layers via PDB")
                 return True, None
 
             #   If merge-type fails, try without it
@@ -2544,7 +2508,7 @@ class PrismGimpBridgeService:
                 {"image": image}
             )
             if error is None:
-                self.addToLog("TIFF compatibility merged visible layers via PDB (no merge-type)")
+                self.logger.debug("TIFF compatibility merged visible layers via PDB (no merge-type)")
                 return True, None
 
             return False, f"Could not merge visible layers: {error}"
@@ -2750,7 +2714,7 @@ class PrismGimpBridgeService:
                 return {"ok": False, "error": "No parasite attach method available on image"}
 
             attach(parasite)
-            self.addToLog(
+            self.logger.debug(
                 "Saved Prism states to Gimp scenefile",
                 image_id=image_id,
                 command_image_id=command_image_id,
@@ -2760,7 +2724,7 @@ class PrismGimpBridgeService:
             return {"ok": True}
 
         except Exception as exc:
-            self.addToLog(
+            self.logger.warning(
                 "Failed to save Prism states Gimp scenefile",
                 error=str(exc),
                 image_id=image_id,
@@ -2827,7 +2791,7 @@ class PrismGimpBridgeService:
             except Exception:
                 state_count = None
 
-            self.addToLog(
+            self.logger.debug(
                 "Read Prism states from Gimp scenefile",
                 image_id=image_id,
                 command_image_id=command_image_id,
@@ -2845,7 +2809,7 @@ class PrismGimpBridgeService:
             }
 
         except Exception as exc:
-            self.addToLog(
+            self.logger.warning(
                 "Failed to read Prism states parasite",
                 error=str(exc),
                 image_id=image_id,
@@ -2860,6 +2824,8 @@ class PrismGimpBridgeService:
 #   Main Runtime of the Prism Gimp Bridge Plugin    #
 #####################################################
 class PrismGimpBridgeRuntime:
+    LOGGER_NAME = "GIMP"
+    logger = Helper.getLogger(LOGGER_NAME)
 
     #   Define Gimp Procedures (Menu Items)
     PROCEDURES = {
@@ -2904,7 +2870,6 @@ class PrismGimpBridgeRuntime:
 
     def __init__(self):
         self.bridgeService = None
-        self.logLock = threading.Lock()
 
         self.loadSettings()
 
@@ -2918,15 +2883,6 @@ class PrismGimpBridgeRuntime:
         self.attribution = self.settings["attribution"]
 
 
-    #   Adds Log Line to Custom Gimp Logger
-    def addToLog(self, message:str, **fields) -> None:
-        line = Helper.formatLogLine(message, "GIMP", **fields)
-
-        with self.logLock:
-            with open(Helper.getLogPath(), "a", encoding="utf-8") as handle:
-                handle.write(line)
-
-
     #   Launches the Prism Host Process if Not Already Running, or Force it
     def launchPrismHost(self, force:bool=False) -> None:
         #   If Not Forcing Launch and Host is Responsive, No Action Needed
@@ -2935,7 +2891,7 @@ class PrismGimpBridgeRuntime:
 
         #   If Not Forcing Launch but Host Socket is Unresponsive, Attempt Recovery Before Launching
         if not force and Helper.canConnectToPrism(self.bridgePort_out):
-            self.addToLog("Detected unresponsive Prism Host socket, attempting recovery")
+            self.logger.warning("Detected unresponsive Prism Host socket, attempting recovery")
             self.recoverUnresponsiveHost()
 
         hostScript = Helper.getHostScriptPath()
@@ -2946,7 +2902,7 @@ class PrismGimpBridgeRuntime:
             if not force and self.isPrismHostResponsive():
                 return
 
-            self.addToLog("Launching Prism Host", python_command=" ".join(python_command), forced=force)
+            self.logger.debug("Launching Prism Host", python_command=" ".join(python_command), forced=force)
 
             process = self.startPrismHost(python_command, hostScript)
             attempt_deadline = min(deadline, time.time() + 3.0)
@@ -2958,27 +2914,27 @@ class PrismGimpBridgeRuntime:
                     return
 
                 if process.poll() is not None:
-                    self.addToLog("Host process exited", return_code=process.returncode)
-                    Helper.removeHostPidState(process.pid, addToLog=self.addToLog)
+                    self.logger.warning("Host process exited", return_code=process.returncode)
+                    Helper.removeHostPidState(process.pid, logger=self.logger)
                     break
 
                 if force and time.time() - launch_time >= 0.5:
-                    self.addToLog("Host process started", process_id=process.pid)
+                    self.logger.debug("Host process started", process_id=process.pid)
                     return
 
                 time.sleep(0.1)
 
             # If Not Forcing Launch, Wait for Host to Become Responsive if Process is Still Running
             if not force and process.poll() is None:
-                self.addToLog("Host process still initializing, waiting for command server", process_id=process.pid)
+                self.logger.debug("Host process still initializing, waiting for command server", process_id=process.pid)
 
                 while time.time() < deadline:
                     if self.isPrismHostResponsive():
                         return
 
                     if process.poll() is not None:
-                        self.addToLog("Host process exited", return_code=process.returncode)
-                        Helper.removeHostPidState(process.pid, addToLog=self.addToLog)
+                        self.logger.warning("Host process exited", return_code=process.returncode)
+                        Helper.removeHostPidState(process.pid, logger=self.logger)
                         break
 
                     time.sleep(0.1)
@@ -3011,11 +2967,8 @@ class PrismGimpBridgeRuntime:
             PRISM_ROOT,
         ]
 
-        #   Set Up Environment Variables for the Host Process, Including Log Paths and Settings
+        #   Set Up Environment Variables for the Host Process
         launch_env = os.environ.copy()
-        launch_env["PRISM_GIMP_LOG_PATH"] = Helper.getLogPath()
-        launch_env["PRISM_GIMP_LOG_BACKUP_PATH"] = Helper.getBackupLogPath()
-        launch_env["PRISM_GIMP_log_maxBytes"] = str(self.log_maxBytes)
 
         popen_kwargs = {
             "cwd": os.path.dirname(host_script_path),
@@ -3049,7 +3002,7 @@ class PrismGimpBridgeRuntime:
                 bridge_pid = int(bridge_pid)
                 if Helper.isProcessRunning(bridge_pid):
                     return bridge_pid
-                self.addToLog("Recorded bridge pid is stale; disabling host parent monitor", bridge_pid=bridge_pid)
+                self.logger.warning("Recorded bridge pid is stale; disabling host parent monitor", bridge_pid=bridge_pid)
         except Exception:
             pass
 
@@ -3059,14 +3012,14 @@ class PrismGimpBridgeRuntime:
 
     #   Resets the Prism Host by Terminating the Process and Restarting it
     def resetPrismHost(self) -> None:
-        self.addToLog("Reset Prism requested")
+        self.logger.debug("Reset Prism requested")
 
         #   Attempt to Read the Host PID from State
         host_pid = Helper.readHostPid()
 
         #   Terminate the Process and Wait for it to Exit Before Launching a New Instance
         if host_pid:
-            self.addToLog("Stopping Prism Host", process_id=host_pid)
+            self.logger.debug("Stopping Prism Host", process_id=host_pid)
             Helper.terminateProcess(host_pid)
 
             shutdown_deadline = time.time() + self.hostStartTimeout
@@ -3078,10 +3031,10 @@ class PrismGimpBridgeRuntime:
             if Helper.isProcessRunning(host_pid):
                 raise TimeoutError(f"Prism Host did not stop within {self.hostStartTimeout} seconds")
 
-            Helper.removeHostPidState(host_pid, addToLog=self.addToLog)
+            Helper.removeHostPidState(host_pid, logger=self.logger)
 
         else:
-            self.addToLog("Reset Prism continuing without host pid state")
+            self.logger.warning("Reset Prism continuing without host pid state")
 
         disconnect_deadline = time.time() + 2.0
         while time.time() < disconnect_deadline:
@@ -3090,7 +3043,7 @@ class PrismGimpBridgeRuntime:
             time.sleep(0.1)
 
         self.launchPrismHost(force=True)
-        self.addToLog("Reset Prism completed")
+        self.logger.debug("Reset Prism completed")
 
 
     #   Ensures the Prism Host is Running, Launch if Not
@@ -3119,14 +3072,14 @@ class PrismGimpBridgeRuntime:
         host_pid = Helper.readHostPid()
 
         if not host_pid:
-            self.addToLog("Unable to recover unresponsive host: no host pid state")
+            self.logger.warning("Unable to recover unresponsive host: no host pid state")
             return
 
         if not Helper.isProcessRunning(host_pid):
-            Helper.removeHostPidState(host_pid, addToLog=self.addToLog)
+            Helper.removeHostPidState(host_pid, logger=self.logger)
             return
 
-        self.addToLog("Terminating unresponsive Prism Host", process_id=host_pid)
+        self.logger.warning("Terminating unresponsive Prism Host", process_id=host_pid)
         Helper.terminateProcess(host_pid)
 
         shutdown_deadline = time.time() + self.hostStartTimeout
@@ -3138,7 +3091,7 @@ class PrismGimpBridgeRuntime:
         if Helper.isProcessRunning(host_pid):
             raise TimeoutError(f"Unresponsive Prism Host did not stop within {self.hostStartTimeout} seconds")
 
-        Helper.removeHostPidState(host_pid, addToLog=self.addToLog)
+        Helper.removeHostPidState(host_pid, logger=self.logger)
 
 
     #   Sends a Command to the Prism Host
@@ -3147,14 +3100,14 @@ class PrismGimpBridgeRuntime:
 
         #   Checks Comms Connection
         if not self.isPrismHostResponsive():
-            self.addToLog("Prism Host is not responsive; command ignored", command=command)
+            self.logger.warning("Prism Host is not responsive; command ignored", command=command)
             return False
 
         #   Sends Command to Comms Method
         response = self.sendPacketToHost(message, timeout=3.0)
 
         if not response.get("ok"):
-            self.addToLog("Prism host command failed", command=command, error=response.get("error"))
+            self.logger.warning("Prism host command failed", command=command, error=response.get("error"))
             return False
 
         return True
@@ -3182,7 +3135,7 @@ class PrismGimpBridgeRuntime:
 
             #   Handle Reset Directly in the Bridge Runtime Instead of Sending to Host
             if procedure_data["command"] == "resetPrism":
-                self.addToLog("Running Prism command", command=procedure_data["command"])
+                self.logger.debug("Running Prism command", command=procedure_data["command"])
                 self.resetPrismHost()
 
             else:
@@ -3190,7 +3143,7 @@ class PrismGimpBridgeRuntime:
                 if hinted_image_id is not None:
                     command_payload["image_id"] = hinted_image_id
 
-                self.addToLog(
+                self.logger.debug(
                     "Running Prism command",
                     command=procedure_data["command"],
                     image_hint_id=hinted_image_id,
@@ -3204,7 +3157,7 @@ class PrismGimpBridgeRuntime:
         
         except Exception as e:
             print(f"[Prism] Failed to send command to Prism: {e}")
-            self.addToLog("Failed to send command to Prism", error=str(e))
+            self.logger.warning("Failed to send command to Prism", error=str(e))
 
             return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, None)
 
@@ -3220,7 +3173,7 @@ class PrismGimpBridgeRuntime:
         
         except Exception as e:
             print(f"[Prism] Failed to start Gimp bridge: {e}")
-            self.addToLog("Failed to start Gimp bridge", error=str(e))
+            self.logger.warning("Failed to start Gimp bridge", error=str(e))
             return procedure.new_return_values(Gimp.PDBStatusType.EXECUTION_ERROR, None)
 
 

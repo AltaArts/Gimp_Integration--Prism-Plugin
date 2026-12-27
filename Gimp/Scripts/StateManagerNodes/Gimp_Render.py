@@ -46,7 +46,6 @@ import os
 import sys
 import time
 import platform
-import logging
 
 from qtpy.QtCore import *
 from qtpy.QtGui import *
@@ -70,6 +69,7 @@ from GimpMapping import (
     SCALE_OPTIONS,
     TIFF_COMPRESSION_LABELS,
 )
+from Prism_Gimp_Logger import getLogger
 
 
 if TYPE_CHECKING:
@@ -78,7 +78,8 @@ if TYPE_CHECKING:
     from Prism_Gimp_Functions import Prism_Gimp_Functions
 
 
-logger = logging.getLogger(__name__)
+LOGGER_NAME = "RENDER"
+logger = getLogger(LOGGER_NAME)
 
 
 #   Helper to Convert Bool to Bit (0/1)
@@ -360,153 +361,157 @@ class Gimp_RenderClass(object):
 
     @err_catcher(name=__name__)
     def loadData(self, stateData):
+        try:
+            if "contextType" in stateData:
+                self.setContextType(stateData["contextType"])
+            if "customContext" in stateData:
+                self.customContext = stateData["customContext"]
+            if "taskname" in stateData:
+                self.setTaskname(stateData["taskname"])
 
-        if "contextType" in stateData:
-            self.setContextType(stateData["contextType"])
-        if "customContext" in stateData:
-            self.customContext = stateData["customContext"]
-        if "taskname" in stateData:
-            self.setTaskname(stateData["taskname"])
+            self.updateUi()
 
-        self.updateUi()
+            if "stateName" in stateData:
+                self.e_name.setText(stateData["stateName"])
 
-        if "stateName" in stateData:
-            self.e_name.setText(stateData["stateName"])
+            elif "statename" in stateData:
+                self.e_name.setText(stateData["statename"] + " - {identifier}")
 
-        elif "statename" in stateData:
-            self.e_name.setText(stateData["statename"] + " - {identifier}")
+            if "masterVersion" in stateData:
+                idx = self.cb_master.findText(stateData["masterVersion"])
+                if idx != -1:
+                    self.cb_master.setCurrentIndex(idx)
+            if "curoutputpath" in stateData:
+                idx = self.cb_outPath.findText(stateData["curoutputpath"])
+                if idx != -1:
+                    self.cb_outPath.setCurrentIndex(idx)
 
-        if "masterVersion" in stateData:
-            idx = self.cb_master.findText(stateData["masterVersion"])
-            if idx != -1:
-                self.cb_master.setCurrentIndex(idx)
-        if "curoutputpath" in stateData:
-            idx = self.cb_outPath.findText(stateData["curoutputpath"])
-            if idx != -1:
-                self.cb_outPath.setCurrentIndex(idx)
+            if "specs_xRez" in stateData:
+                self.l_specs_Xrez.setText(str(stateData["specs_xRez"]))
 
-        if "specs_xRez" in stateData:
-            self.l_specs_Xrez.setText(str(stateData["specs_xRez"]))
+            if "specs_yRez" in stateData:
+                self.l_specs_Yrez.setText(str(stateData["specs_yRez"]))
 
-        if "specs_yRez" in stateData:
-            self.l_specs_Yrez.setText(str(stateData["specs_yRez"]))
+            if "specs_colorMode" in stateData:
+                self.l_specs_ColorMode.setText(stateData["specs_colorMode"])
 
-        if "specs_colorMode" in stateData:
-            self.l_specs_ColorMode.setText(stateData["specs_colorMode"])
+            if "specs_bitDepth" in stateData:
+                self.l_specs_BitDepth.setText(stateData["specs_bitDepth"])
 
-        if "specs_bitDepth" in stateData:
-            self.l_specs_BitDepth.setText(stateData["specs_bitDepth"])
+            if "specs_gamma" in stateData:
+                self.l_specs_Gamma.setText(stateData["specs_gamma"])
 
-        if "specs_gamma" in stateData:
-            self.l_specs_Gamma.setText(stateData["specs_gamma"])
-
-        if "exportScale" in stateData:
-            idx = self.cb_scale.findText(stateData["exportScale"])
-            if idx != -1:
-                self.cb_scale.setCurrentIndex(idx)
-        
-        if "outputFormat" in stateData:
-            idx = self.cb_format.findText(stateData["outputFormat"])
-            if idx != -1:
-                self.cb_format.setCurrentIndex(idx)
-
-        if "colorMode" in stateData:
-            idx = self.cb_colorMode.findText(stateData["colorMode"])
-            if idx != -1:
-                self.cb_colorMode.setCurrentIndex(idx)
-
-        if "png_BitDepth" in stateData:
-            idx = self.cb_png_bitDepth.findText(stateData["png_BitDepth"])
-            if idx != -1:
-                self.cb_png_bitDepth.setCurrentIndex(idx)
-
-        if "png_Compress" in stateData:
-            idx = self.cb_png_compress.findText(stateData["png_Compress"])
-            if idx != -1:
-                self.cb_png_compress.setCurrentIndex(idx)
-
-        if "png_Interlaced" in stateData:
-            self.chb_png_interlaced.setChecked(stateData["png_Interlaced"])
-
-        if "png_Gamma" in stateData:
-            self.chb_png_gamma.setChecked(stateData["png_Gamma"])
-
-        if "png_Rez" in stateData:
-            self.chb_png_rez.setChecked(stateData["png_Rez"])
+            if "exportScale" in stateData:
+                idx = self.cb_scale.findText(stateData["exportScale"])
+                if idx != -1:
+                    self.cb_scale.setCurrentIndex(idx)
             
-        if "png_BgColor" in stateData:
-            self.chb_png_bgColor.setChecked(stateData["png_BgColor"])
+            if "outputFormat" in stateData:
+                idx = self.cb_format.findText(stateData["outputFormat"])
+                if idx != -1:
+                    self.cb_format.setCurrentIndex(idx)
 
-        if "png_LayerOffset" in stateData:
-            self.chb_png_layerOffset.setChecked(stateData["png_LayerOffset"])
+            if "colorMode" in stateData:
+                idx = self.cb_colorMode.findText(stateData["colorMode"])
+                if idx != -1:
+                    self.cb_colorMode.setCurrentIndex(idx)
 
-        if "png_AlphaColor" in stateData:
-            self.chb_png_alphaColor.setChecked(stateData["png_AlphaColor"])                                    
+            if "png_BitDepth" in stateData:
+                idx = self.cb_png_bitDepth.findText(stateData["png_BitDepth"])
+                if idx != -1:
+                    self.cb_png_bitDepth.setCurrentIndex(idx)
 
-        if "jpg_Qual" in stateData:
-            idx = self.cb_jpg_qual.findText(stateData["jpg_Qual"])
-            if idx != -1:
-                self.cb_jpg_qual.setCurrentIndex(idx)
+            if "png_Compress" in stateData:
+                idx = self.cb_png_compress.findText(stateData["png_Compress"])
+                if idx != -1:
+                    self.cb_png_compress.setCurrentIndex(idx)
 
-        if "jpg_Smooth" in stateData:
-            idx = self.cb_jpg_smooth.findText(stateData["jpg_Smooth"])
-            if idx != -1:
-                self.cb_jpg_smooth.setCurrentIndex(idx)
+            if "png_Interlaced" in stateData:
+                self.chb_png_interlaced.setChecked(stateData["png_Interlaced"])
 
-        if "jpg_SubSample" in stateData:
-            idx = self.cb_jpg_subSample.findText(stateData["jpg_SubSample"])
-            if idx != -1:
-                self.cb_jpg_subSample.setCurrentIndex(idx)
+            if "png_Gamma" in stateData:
+                self.chb_png_gamma.setChecked(stateData["png_Gamma"])
 
-        if "jpg_Optimize" in stateData:
-            self.chb_jpg_optimize.setChecked(stateData["jpg_Optimize"])
+            if "png_Rez" in stateData:
+                self.chb_png_rez.setChecked(stateData["png_Rez"])
+                
+            if "png_BgColor" in stateData:
+                self.chb_png_bgColor.setChecked(stateData["png_BgColor"])
 
-        if "jpg_Progressive" in stateData:
-            self.chb_jpg_progressive.setChecked(stateData["jpg_Progressive"])
+            if "png_LayerOffset" in stateData:
+                self.chb_png_layerOffset.setChecked(stateData["png_LayerOffset"])
 
-        if "jpg_Baseline" in stateData:
-            self.chb_jpg_baseline.setChecked(stateData["jpg_Baseline"])
+            if "png_AlphaColor" in stateData:
+                self.chb_png_alphaColor.setChecked(stateData["png_AlphaColor"])                                    
 
-        if "tiff_Compression" in stateData:
-            idx = self.cb_tiff_compress.findText(stateData["tiff_Compression"])
-            if idx != -1:
-                self.cb_tiff_compress.setCurrentIndex(idx)
+            if "jpg_Qual" in stateData:
+                idx = self.cb_jpg_qual.findText(stateData["jpg_Qual"])
+                if idx != -1:
+                    self.cb_jpg_qual.setCurrentIndex(idx)
 
-        if "tiff_useBigTiff" in stateData:
-            self.chb_tiff_useBig.setChecked(stateData["tiff_useBigTiff"])
+            if "jpg_Smooth" in stateData:
+                idx = self.cb_jpg_smooth.findText(stateData["jpg_Smooth"])
+                if idx != -1:
+                    self.cb_jpg_smooth.setCurrentIndex(idx)
 
-        if "tiff_SaveLayers" in stateData:
-            self.chb_tiff_saveLayers.setChecked(stateData["tiff_SaveLayers"])
+            if "jpg_SubSample" in stateData:
+                idx = self.cb_jpg_subSample.findText(stateData["jpg_SubSample"])
+                if idx != -1:
+                    self.cb_jpg_subSample.setCurrentIndex(idx)
 
-        if "tiff_SaveTransPx" in stateData:
-            self.chb_tiff_alphaColor.setChecked(stateData["tiff_SaveTransPx"])
+            if "jpg_Optimize" in stateData:
+                self.chb_jpg_optimize.setChecked(stateData["jpg_Optimize"])
 
-        if "pdf_OmitHidden" in stateData:
-            self.chb_pdf_omitHidden.setChecked(stateData["pdf_OmitHidden"])
+            if "jpg_Progressive" in stateData:
+                self.chb_jpg_progressive.setChecked(stateData["jpg_Progressive"])
 
-        if "pdf_ConvertToVector" in stateData:
-            self.chb_pdf_convertToVector.setChecked(stateData["pdf_ConvertToVector"])
+            if "jpg_Baseline" in stateData:
+                self.chb_jpg_baseline.setChecked(stateData["jpg_Baseline"])
 
-        if "pdf_ApplyLayers" in stateData:
-            self.chb_pdf_applyLayers.setChecked(stateData["pdf_ApplyLayers"])
+            if "tiff_Compression" in stateData:
+                idx = self.cb_tiff_compress.findText(stateData["tiff_Compression"])
+                if idx != -1:
+                    self.cb_tiff_compress.setCurrentIndex(idx)
 
-        if "psd_SaveAsScenefile" in stateData:
-            self.chb_psd_saveAsScene.setChecked(stateData["psd_SaveAsScenefile"])
+            if "tiff_useBigTiff" in stateData:
+                self.chb_tiff_useBig.setChecked(stateData["tiff_useBigTiff"])
 
-        if "lastexportpath" in stateData:
-            lePath = self.core.fixPath(stateData["lastexportpath"])
-            self.l_pathLast.setText(lePath)
-            self.l_pathLast.setToolTip(lePath)
+            if "tiff_SaveLayers" in stateData:
+                self.chb_tiff_saveLayers.setChecked(stateData["tiff_SaveLayers"])
 
-        if "stateenabled" in stateData:
-            if type(stateData["stateenabled"]) == int:
-                self.state.setCheckState(
-                    0, Qt.CheckState(stateData["stateenabled"]),
-                )
+            if "tiff_SaveTransPx" in stateData:
+                self.chb_tiff_alphaColor.setChecked(stateData["tiff_SaveTransPx"])
 
-        self.updateUi()
-        self.updateUiOptions()
-        self.stateManager.saveStatesToScene()
+            if "pdf_OmitHidden" in stateData:
+                self.chb_pdf_omitHidden.setChecked(stateData["pdf_OmitHidden"])
+
+            if "pdf_ConvertToVector" in stateData:
+                self.chb_pdf_convertToVector.setChecked(stateData["pdf_ConvertToVector"])
+
+            if "pdf_ApplyLayers" in stateData:
+                self.chb_pdf_applyLayers.setChecked(stateData["pdf_ApplyLayers"])
+
+            if "psd_SaveAsScenefile" in stateData:
+                self.chb_psd_saveAsScene.setChecked(stateData["psd_SaveAsScenefile"])
+
+            if "lastexportpath" in stateData:
+                lePath = self.core.fixPath(stateData["lastexportpath"])
+                self.l_pathLast.setText(lePath)
+                self.l_pathLast.setToolTip(lePath)
+
+            if "stateenabled" in stateData:
+                if type(stateData["stateenabled"]) == int:
+                    self.state.setCheckState(
+                        0, Qt.CheckState(stateData["stateenabled"]),
+                    )
+
+            self.updateUi()
+            self.updateUiOptions()
+            self.stateManager.saveStatesToScene()
+            logger.debug("State loaded and UI updated")
+
+        except Exception as e:
+            logger.warning(f"Failed to load state: {e}")
         
         self.core.callback("onStateSettingsLoaded", self, stateData)
 
